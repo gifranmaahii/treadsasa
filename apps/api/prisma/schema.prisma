@@ -1,0 +1,448 @@
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  extensions = [pgcrypto, citext]
+}
+
+// ─────────────────────────
+// User & Authentication
+// ─────────────────────────
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String?
+  name         String?
+  image        String?
+  preferences  Json?    @default("{}")
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  accounts       Account[]
+  posts          Post[]
+  drafts         Draft[]
+  media          Media[]
+  schedules      ScheduledPost[]
+  llmGenerations LLMGenerationLog[]
+  sessions       Session[]
+  webhookEvents  WebhookEvent[]
+  aiPersonas     AiPersona[]
+  aiAutomations  AiAutomation[]
+  aiReferenceAnalyses AiReferenceAnalysis[]
+}
+
+model Account {
+  id                   String   @id @default(cuid())
+  userId               String
+  type                 String
+  provider             String
+  providerAccountId    String
+  accessToken          String
+  refreshToken         String?
+  expiresAt            Int?
+  tokenType            String?
+  scope                String?
+  threadsUsername      String?
+  threadsName          String?
+  threadsImage         String?
+  threadsFollowerCount Int?     @default(0)
+  threadsTokenStatus   String   @default("VALID")
+  connectedAppId       String?
+  connectionOrder      Int      @default(0)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  user               User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  posts              Post[]
+  analyticsSnapshots AnalyticsSnapshot[]
+  webhookEvents      WebhookEvent[]
+  postAnalytics      PostAnalytics[]
+  aiPersonas         AiPersona[]
+  aiAutomations      AiAutomation[]
+  aiLearningRuns     AiLearningRun[]
+  aiReferenceAnalyses AiReferenceAnalysis[]
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// ─────────────────────────
+// Posts & Content
+// ─────────────────────────
+
+enum PostStatus {
+  DRAFT
+  SCHEDULED
+  PUBLISHING
+  PUBLISHED
+  FAILED
+}
+
+model Post {
+  id            String     @id @default(cuid())
+  accountId     String
+  userId        String
+  threadsPostId String?    @unique
+  text          String     @db.VarChar(500)
+  mediaUrls     String[]
+  status        PostStatus @default(DRAFT)
+  permalink     String?
+  errorMessage  String?
+  createdAt     DateTime   @default(now())
+  publishedAt   DateTime?
+  updatedAt     DateTime   @updatedAt
+
+  // ── Advanced composer fields ──
+  topicTag      String?
+  locationId    String?
+  locationName  String?
+  pollOptions   String[]
+  textEntities  Json?
+  gifAttachment Json?
+  threadId      String?
+  threadIndex   Int?      @default(0)
+
+  account       Account        @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  scheduledPost ScheduledPost?
+  media         PostMedia[]
+  automation    AiAutomation?  @relation(fields: [automationId], references: [id], onDelete: SetNull)
+
+  automationId String?
+
+  // Link CTA terpilih (random pick dari persona.links) saat generate —
+  // dipakai job `cta-reply` (link di-reply, bukan di post utama)
+  ctaLink Json?
+
+  // Bentuk CTA post ini: 'reply' (link di-reply) | 'bio' (sebut 'gas kepoin di bio', tanpa link)
+  ctaStyle String?
+
+  @@index([accountId])
+  @@index([userId])
+  @@index([status])
+  @@index([createdAt])
+  @@index([automationId])
+  @@index([threadId, threadIndex])
+}
+
+enum ScheduleStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+model ScheduledPost {
+  id          String         @id @default(cuid())
+  postId      String         @unique
+  userId      String
+  accountId   String
+  scheduledAt DateTime
+  status      ScheduleStatus @default(PENDING)
+  jobId       String?
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  post Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, scheduledAt])
+  @@index([scheduledAt, status])
+  @@index([accountId])
+}
+
+enum DraftSource {
+  MANUAL
+  LLM_GENERATED
+}
+
+model Draft {
+  id        String      @id @default(cuid())
+  userId    String
+  title     String?
+  text      String      @db.VarChar(500)
+  mediaUrls String[]
+  tone      String?
+  topic     String?
+  source    DraftSource @default(MANUAL)
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([source])
+}
+
+// ─────────────────────────
+// Media Library
+// ─────────────────────────
+
+model Media {
+  id           String   @id @default(cuid())
+  userId       String
+  personaId    String?
+  filename     String
+  originalName String
+  mimeType     String
+  size         Int
+  width        Int?
+  height       Int?
+  url          String
+  thumbnailUrl String?
+  alt          String?
+  title        String?
+  description  String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  user    User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  persona AiPersona?   @relation(fields: [personaId], references: [id], onDelete: SetNull)
+  posts   PostMedia[]
+
+  @@index([userId])
+  @@index([personaId])
+  @@index([mimeType])
+}
+
+model PostMedia {
+  postId  String
+  mediaId String
+  order   Int    @default(0)
+
+  post  Post  @relation(fields: [postId], references: [id], onDelete: Cascade)
+  media Media @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+
+  @@id([postId, mediaId])
+}
+
+// ─────────────────────────
+// Analytics
+// ─────────────────────────
+
+model AnalyticsSnapshot {
+  id             String   @id @default(cuid())
+  accountId      String
+  date           DateTime @db.Date
+  followersCount Int?
+  followersDelta Int?
+  impressions    Int?
+  reach          Int?
+  engagement     Int?
+  engagementRate Float?
+  profileViews   Int?
+  likesCount     Int?
+  repliesCount   Int?
+  repostsCount   Int?
+  quotesCount    Int?
+  createdAt      DateTime @default(now())
+
+  account Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, date])
+  @@index([accountId, date])
+}
+
+model PostAnalytics {
+  id        String   @id @default(cuid())
+  postId    String
+  accountId String
+  date      DateTime @default(now())
+  views     Int?
+  likes     Int?
+  replies   Int?
+  reposts   Int?
+  quotes    Int?
+  clicks    Int?
+  createdAt DateTime @default(now())
+
+  account Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, postId])
+  @@index([postId])
+  @@index([accountId, date])
+}
+
+// ─────────────────────────
+// LLM Generation Logs
+// ─────────────────────────
+
+model LLMGenerationLog {
+  id            String   @id @default(cuid())
+  userId        String
+  prompt        String   @db.Text
+  generatedText String   @db.Text
+  model         String
+  tokensIn      Int?
+  tokensOut     Int?
+  durationMs    Int?
+  tone          String?
+  topic         String?
+  source        String?
+  createdAt     DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([createdAt])
+}
+
+// ─────────────────────────
+// AI Persona Automation
+// ─────────────────────────
+
+model AiPersona {
+  id             String   @id @default(cuid())
+  userId         String
+  accountId      String?
+  personaType    String   @default("other") @db.VarChar(20)
+  displayName    String   @db.VarChar(80)
+  jobId          String?  @unique
+  niche          String?  @db.VarChar(200)
+  voiceStyle     String?  @db.VarChar(300)
+  bio            String?  @db.VarChar(500)
+  language       String   @default("id") @db.VarChar(10)
+  targetAudience Json?    @default("{}")
+  learningNotes  String?  @db.Text
+  trendNote      Json?
+  trendNoteExpiresAt DateTime?
+  goals          String[] @default([])
+  links          Json?    @default("[]")
+  trendingCache  Json?    @default("[]")
+  trendingFetchedAt DateTime?
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  user        User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  account     Account?       @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  automations AiAutomation[]
+  learningRuns AiLearningRun[]
+  media       Media[]
+
+  @@index([userId])
+  @@index([accountId])
+  @@index([isActive])
+}
+
+model AiAutomation {
+  id             String    @id @default(cuid())
+  userId         String
+  accountId      String
+  personaId      String
+  enabled        Boolean   @default(false)
+  postsPerDay    Int       @default(1)
+  ctaRate        Int       @default(20)
+  bioRate        Int       @default(20)
+  withImages     Boolean   @default(false)
+  preferredTimes String[]  @default([])
+  timezone       String    @default("Asia/Jakarta") @db.VarChar(64)
+  topicsPool     Json?
+  lastRunAt      DateTime?
+  nextRunAt      DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  user    User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  account Account   @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  persona AiPersona @relation(fields: [personaId], references: [id], onDelete: Cascade)
+  posts   Post[]
+  skips   AiAutomationSkip[]
+
+  @@unique([userId, accountId])
+  @@index([userId])
+  @@index([accountId])
+  @@index([enabled])
+}
+
+/**
+ * Slot (tanggal+jam) yang sengaja di-cancel user di Calendar —
+ * refill tidak akan mengisi ulang slot ini (cancel per-post permanen).
+ */
+model AiAutomationSkip {
+  id           String   @id @default(cuid())
+  automationId String
+  accountId    String
+  slotTime     DateTime
+  createdAt    DateTime @default(now())
+
+  automation AiAutomation @relation(fields: [automationId], references: [id], onDelete: Cascade)
+
+  @@unique([automationId, slotTime])
+  @@index([accountId])
+  @@index([slotTime])
+}
+
+model AiLearningRun {
+  id             String   @id @default(cuid())
+  accountId      String
+  personaId      String?
+  metricsSummary Json
+  insights       String   @db.Text
+  promptDelta    String?  @db.Text
+  createdAt      DateTime @default(now())
+
+  account Account   @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  persona AiPersona? @relation(fields: [personaId], references: [id], onDelete: SetNull)
+
+  @@index([accountId])
+  @@index([personaId])
+  @@index([createdAt])
+}
+
+model AiReferenceAnalysis {
+  id              String   @id @default(cuid())
+  userId          String
+  accountId       String?
+  jobId           String?  @unique
+  sourceType      String   @db.VarChar(20)
+  sourceMeta      Json     @default("{}")
+  rawExcerpt      String?  @db.Text
+  analysis        String   @db.Text
+  strengths       Json?
+  recommendations Json?
+  createdAt       DateTime @default(now())
+
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  account Account? @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([accountId])
+  @@index([createdAt])
+}
+
+// ─────────────────────────
+// Webhooks
+// ─────────────────────────
+
+model WebhookEvent {
+  id          String    @id @default(cuid())
+  userId      String
+  accountId   String
+  eventType   String
+  body        Json
+  processed   Boolean   @default(false)
+  processedAt DateTime?
+  createdAt   DateTime  @default(now())
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  account Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([accountId, processed])
+  @@index([createdAt])
+}

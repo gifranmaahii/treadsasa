@@ -1,0 +1,31 @@
+name: CI
+on:
+  push: [main]
+  pull_request: [main]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @threadsage/api exec prisma generate
+        env:
+          DATABASE_URL: postgresql://threadsage:test@localhost:5432/threadsage
+      - run: pnpm test
+      - run: pnpm --filter @threadsage/api build
+      - run: pnpm --filter @threadsage/web build
+      - name: Install Playwright browsers
+        run: pnpm --filter @threadsage/web exec playwright install --with-deps chromium
+      - name: E2E smoke
+        run: PLAYWRIGHT_WEB_SERVER=1 pnpm --filter @threadsage/web test:e2e
+        env:
+          NEXTAUTH_SECRET: ci-test-secret
+          AUTH_SECRET: ci-test-secret
+          NEXTAUTH_URL: http://localhost:3000
+          AUTH_THREADS_CLIENT_ID: dummy
+          AUTH_THREADS_CLIENT_SECRET: dummy

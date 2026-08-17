@@ -1,0 +1,55 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: socmed_manager
+    ports: ['5435:5432']
+    volumes: [pgdata:/var/lib/postgresql/data]
+    networks: [threadsage-net]
+
+  redis:
+    image: redis:7-alpine
+    ports: ['6380:6379']
+    networks: [threadsage-net]
+
+  minio:
+    image: minio/minio
+    command: server /data --console-address :9001
+    ports: ['9002:9000', '9003:9001']
+    networks: [threadsage-net]
+
+  api:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.api
+    ports: ['4001:4000']
+    env_file: ../.env
+    depends_on: [postgres, redis]
+    networks: [threadsage-net]
+
+  web:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.web
+    ports: ['3001:3000']
+    environment:
+      - PORT=3000
+    env_file: ../.env
+    depends_on: [api]
+    networks: [threadsage-net]
+
+  worker:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.worker
+    env_file: ../.env
+    depends_on: [postgres, redis]
+    networks: [threadsage-net]
+
+volumes:
+  pgdata:
+
+networks:
+  threadsage-net:

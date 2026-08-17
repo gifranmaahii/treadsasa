@@ -1,0 +1,42 @@
+FROM node:22-alpine AS builder
+
+RUN corepack enable
+
+WORKDIR /app
+
+# Copy root workspace config
+COPY pnpm-lock.yaml pnpm-workspace.yaml package.json turbo.json ./
+
+# Copy all package.json files for dependency resolution
+COPY apps/api/package.json apps/api/
+COPY apps/web/package.json apps/web/
+COPY packages/shared/package.json packages/shared/
+
+# Install all dependencies (including devDependencies for build)
+RUN pnpm install --frozen-lockfile
+
+# Copy source code
+COPY apps/api/ apps/api/
+COPY packages/ packages/
+
+# Generate Prisma client first (types needed for compile time)
+RUN cd apps/api && npx prisma generate
+
+# Then build
+RUN pnpm --filter @threadsage/api build
+
+# ── Production image ──
+FROM node:22-alpine
+
+RUN corepack enable
+
+WORKDIR /app
+
+# Copy built app + workspace deps from builder, preserving the path structure
+# so Node module resolution finds node_modules (root .pnpm store + symlinks)
+COPY --from=builder /app/apps/api ./apps/api
+COPY --from=builder /app/packages ./packages
+COPY --from=builder /app/node_modules ./node_modules
+COPY --from=builder /app/package.json ./package.json
+
+CMD ["node", "apps/api/dist/workers/main.js"]

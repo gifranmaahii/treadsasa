@@ -1,0 +1,2 @@
+-- AlterTable
+ALTER TABLE "AiAutomation" ADD COLUMN "ctaRate" INTEGER NOT NULL DEFAULT 20;
